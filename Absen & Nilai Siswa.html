@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Absen &amp; Nilai Siswa</title>
+<meta name="claude:search" content="Aplikasi absensi dan nilai siswa untuk guru. Tambah siswa, catat kehadiran per tanggal, isi nilai tugas, UTS dan UAS, lalu lihat rekap. Tampilan tab dan tabel sederhana.">
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--text:#17202a;--muted:#5d6b79;--line:#dde3e9;--accent:#1f6f5c;--on-accent:#fff;--bad:#b3362c;--radius:10px;--space:12px;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12171c;--card:#1b2229;--text:#e8edf2;--muted:#9aa8b5;--line:#2e3943;--accent:#5cc2a7;--on-accent:#0c1a16;--bad:#ff8a7f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#12171c;--card:#1b2229;--text:#e8edf2;--muted:#9aa8b5;--line:#2e3943;--accent:#5cc2a7;--on-accent:#0c1a16;--bad:#ff8a7f;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main,header{max-width:760px;margin:auto;padding:var(--space)}
+h1{margin:0;font-size:1.5rem}
+p{color:var(--muted)}
+nav,form{display:flex;flex-wrap:wrap;gap:var(--space);margin:var(--space) 0}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:6px 10px}
+button{cursor:pointer}
+button[aria-current="page"],button[type="submit"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.danger{color:var(--bad)}
+.scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+td input[type="number"]{width:5rem}
+td:nth-child(2){position:sticky;left:0;background:var(--card);white-space:normal;min-width:9rem}
+</style>
+</head>
+<body>
+<header>
+  <h1>Absen &amp; Nilai Siswa</h1>
+  <label>Kelas <select id="kelas"></select></label>
+  <nav aria-label="Menu" id="menu"></nav>
+</header>
+<main>
+  <h2 id="heading"></h2>
+  <div id="tools"></div>
+  <div class="scroll" id="content"></div>
+  <p id="status" role="status"></p>
+</main>
+<script>
+'use strict';
+// ===== Konstanta: semua aturan diubah di sini =====
+const STORAGE_KEY = 'absen-nilai:v1';
+const ATTENDANCE = ['Hadir', 'Izin', 'Sakit', 'Alpa'];
+// Key 'tugas', 'uts', 'uas' dipertahankan agar nilai lama tidak hilang
+const SCORE_GROUPS = [
+  { label: 'Tugas (rata-rata)', weight: 0.3, items: ['tugas', 'tugas2', 'tugas3', 'tugas4', 'tugas5']
+    .map((key, i) => ({ key, label: `Tugas ${i + 1}` })) },
+  { label: 'ASAT', weight: 0.2, items: [{ key: 'uts', label: 'ASAT' }] },
+  { label: 'Praktek ASAT', weight: 0.1, items: [{ key: 'praktekAsat', label: 'Praktek ASAT' }] },
+  { label: 'ASAS', weight: 0.3, items: [{ key: 'uas', label: 'ASAS' }] },
+  { label: 'Praktek ASAS', weight: 0.1, items: [{ key: 'praktekAsas', label: 'Praktek ASAS' }] },
+];
+const SCORE_TYPES = SCORE_GROUPS.flatMap((group) => group.items);
+const SCORE_MIN = 0, SCORE_MAX = 100;
+const PASSING_SCORES = { 'kelas-2': 75, 'kelas-3': 75, 'kelas-4': 80, 'kelas-5': 80, 'kelas-6': 80 };
+const EMPTY = '–';
+const CLASS_LABELS = { 'kelas-2': 'Kelas 2', 'kelas-3': 'Kelas 3', 'kelas-4': 'Kelas 4', 'kelas-5': 'Kelas 5', 'kelas-6': 'Kelas 6' };
+const DEFAULT_CLASS = 'kelas-2';
+const CLASS_LISTS = { 'kelas-2': [
+  'Akia Farhana Haris', 'Al Hafidz Zidane Wibowo', 'Alfarizy Aditya Hambali', 'Alrizqi Alqiano Hidayat',
+  'Antonio Alexander Ngodhumolo', 'Arafah', 'Azzahra Alfathunissa', 'Bastian Gibran Noach',
+  'Ben Carol Saragih', 'Eben Haizer Siswanto', 'Elishaona Natalia Simangunsong', 'Elvano Ifander Surianto',
+  'Elvina Nathania M Endrofa', 'Estherin Carolina', 'Glory Cicilia Telaumbanua', 'Gregorius Hugo',
+  'Inaya Shalihah Nugraha', 'Jireh Elorah Hava Maruanaya', 'Kamila Imam', 'Keysha Raina Adelia',
+  'Michaela Zisel Thenu', 'Mikayla Ramadhani', 'Muhammad Adam Matondang', 'Muhammad Azril Pradana',
+  'Muhammad Fatih Nur Hidayat', 'Muhammad Reiga Paminda', 'Nizam Yusuf Maulana', 'Quenzino Nakata Setiawan',
+  'Rafi Maulana Saputro', 'Reiga Maulana', 'Reyndra Arshaka Kamil', 'Selfia Rosary Simanjuntak',
+  'Vargas Khalif Alfarokh', 'Vyra Qaireen Adreena',
+], 'kelas-3': [
+  'Amirah Hilyatul Fikriyah', 'Arbani Dilan Effendi', 'Ayesha Rania Putri', 'Bernadette Lovinka Putri Sihombing',
+  'Cevin Okana Marbun', 'Daffania Octarina Xaviera', 'Davina Alesha Permata', 'Dimounthy Emilley Titarsole',
+  'Dominicus Clefandi Pramatya Harwin', 'Elkana Arsen Heidi', 'Gevariel Marselino Agu', 'Ghea Cecilia Putri Hardiyanto',
+  'Jasmine Natalia Sengkey', 'Jevan Rafael Meshach Zagoto', 'Kaori Zilvania Pakpahan', 'Marchelina Qiana Saputra',
+  'Mochamad Arcio Chalief', 'Muhammad Hafidz Khoiry Rohman', 'Nila Dwi Kamilia Rafani', 'Orlando Razzaq Jayanegara',
+  'Renjiro Fernando Ratu', 'Rr. Alora Tribuana Aisyah Alfajri', 'Salma Lova Cahyaningrum', 'Shofie Damar Ramadhani',
+  'Syafa Putri Aulia', 'Valentino Apriquleta Dillen Bawa', 'Vira Syifa Zaskia', 'Vito El Courage',
+  'Denny christian limbong',
+], 'kelas-4': [
+  'Adeeva Afsheen Myesha', 'Aletha Michaela Soedira', 'Alfajri Ghifari Ramadhani', 'Andi Halim Hafidzuan',
+  'Anindya Aulia Hifza', 'Arsakha Adeeva Huddabie', 'Arshaka Rafisqy Haris', 'Axel Dave Mitchell Waruwu',
+  'Azryl Misca Thenu', 'Christina Stevani Pandiangan', 'Fatiha Alfathunissa', 'Fenita Amirah Lashira',
+  'Georgia Lumban Gaol', 'Giovanni', 'Gishela Eleana Sekar Kinanti', 'Grace Margaretha Telaumbanua',
+  'Juna Al-Farizi Ramadhan', 'Lutfi Rafiansyah Maryan', 'Meycha Gya Zivara Chantya', "Muhammad Alvaro Dhiyaul'Aulia",
+  'Muhammad Fatih Al Wahyudi', 'Nadhira Azmi Falisha', 'Noel Abraham Tamba', 'Olan Adi Pratama',
+  'Queen Angelia Paras Cahyono', 'R Daliun Sastrodijoyo Umar Alfajri', 'Raguel Marupah Simanjuntak', 'Raisya Nayla Putri',
+  'Shidqi Khalifi Azhary', 'Tristan Al Khalifa Ariestian Ibrahim', 'Yurami Keiko Setiawan',
+], 'kelas-5': [
+  'Abu Rayyan Tirmidzi', 'Adibah Syahkila Aryani', 'Albian Saputra Effendi', 'Alfarizqi Setyawan Kriswanto',
+  'Alicia Tiar Sitanggang', 'Alzena Shanum Gendis Darmawan', 'Apriliano Martin Aguero', 'Arjun Al Barr Putra Noija',
+  'Arshakavirendra Satria', 'Azalea Khaliqa Dzahin', 'Chelsea Gabriella Siswanto', 'Faiz Arfa Fathurrahman',
+  'Gabrielo Leander Dale Dadi', 'Gevarel Adriando Simbolon', 'Gowin Artando Boantua Harianja', 'Habibi Maulana Syahid',
+  'Keira Yumna Azzahra', 'Megan Ghassani Alvi Sundus', 'Muhammad Arsya Marwan', 'Oko Gavi Liasta',
+  'Raffasya Al Rafisqy Andono', 'Raisya Safinah', 'Raziq Hanan Alwini', 'Sabiya Kinnarespati',
+  'Shakila Putria Ady Tama', 'Syafiq Azfar Alfarizqi', 'alika cinta ayumi naomi',
+], 'kelas-6': [
+  'ALFATHA RIZKI FATHIA', 'ALIF RAMADHAN', 'AMIRA FARZANA CHAERUNISA', 'DEVANDRA SYAQI PRATAYUDA',
+  'DHEA NOVA MICHEILA', 'GRACIELLA ANGELINA PIERENO', 'MARSYA AIRA MABRURI', 'MUHAMAD AGUNG PURKON',
+  'NADIA MAHESWARI', 'NAHDA AFIFAH', 'QYAN ASHKA SIMANJUNTAK', 'RAGAVATMY QANITA',
+  'TIARA LESTARI', 'VINO IMANUEL JANUAR TASUIB', 'ZAHRA SYAKIRA NUGRAHA',
+] };
+
+// ===== Penyimpanan (Repository) =====
+let canSave = true;
+const store = {
+  load() {
+    const initial = { students: [], attendance: {}, scores: {} };
+    try {
+      return JSON.parse(localStorage.getItem(STORAGE_KEY)) || initial;
+    } catch {
+      canSave = false; // jangan menimpa data yang gagal dibaca
+      return initial;
+    }
+  },
+  save() {
+    try {
+      if (!canSave) throw new Error();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      notify('Tersimpan.');
+    } catch {
+      notify('Gagal menyimpan. Data hanya ada selama halaman ini terbuka.');
+    }
+  },
+};
+const data = store.load();
+
+// Isi daftar kelas sekali saja, agar siswa yang sudah dihapus tidak muncul lagi
+function seedClassLists() {
+  // data.classList adalah penanda dari versi sebelumnya (hanya satu kelas)
+  const seeded = data.seeded || (data.classList ? [data.classList] : []);
+  data.students.forEach((s) => { s.kelas ||= DEFAULT_CLASS; });
+  const pending = Object.keys(CLASS_LISTS).filter((kelas) => !seeded.includes(kelas));
+  pending.forEach((kelas) => {
+    const existing = new Set(data.students.filter((s) => s.kelas === kelas).map((s) => s.name));
+    CLASS_LISTS[kelas].forEach((name, i) => {
+      if (!existing.has(name)) data.students.push({ id: `${kelas}-${i}`, name, kelas });
+    });
+  });
+  data.seeded = [...seeded, ...pending];
+  return pending.length > 0;
+}
+const isSeeded = seedClassLists();
+let selectedClass = DEFAULT_CLASS;
+const classStudents = () => data.students.filter((s) => s.kelas === selectedClass);
+
+// ===== Helper =====
+const $ = (id) => document.getElementById(id);
+const notify = (message) => { $('status').textContent = message; };
+const today = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD
+let selectedDate = today();
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function table(headers, rowFor) {
+  if (!classStudents().length) return el('p', { textContent: ' Belum ada siswa. Tambahkan di menu Siswa.' });
+  const head = el('tr', {}, ...['No', 'Nama', ...headers].map((h) => el('th', { scope: 'col', textContent: h })));
+  const rows = classStudents().map((s, i) =>
+    el('tr', {}, ...[i + 1, s.name, ...rowFor(s)].map((cell) => el('td', {}, cell))));
+  return el('table', {}, el('thead', {}, head), el('tbody', {}, ...rows));
+}
+
+function finalScore(id) {
+  const scores = data.scores[id] || {};
+  let total = 0;
+  for (const { items, weight } of SCORE_GROUPS) {
+    const filled = items.map((t) => scores[t.key]).filter((v) => v !== undefined);
+    if (!filled.length) return null;
+    total += (filled.reduce((sum, v) => sum + v, 0) / filled.length) * weight;
+  }
+  return total;
+}
+
+function scoreSummary(id) {
+  const score = finalScore(id);
+  if (score === null) return EMPTY;
+  return `${score.toFixed(1)} (${score >= PASSING_SCORES[selectedClass] ? 'Tuntas' : 'Remedial'})`;
+}
+
+const countStatus = (id, status) =>
+  Object.values(data.attendance).filter((day) => day[id] === status).length;
+
+// ===== Aksi =====
+function addStudent(event) {
+  event.preventDefault();
+  const name = event.target.elements.name.value.trim();
+  if (!name) return;
+  data.students.push({ id: Date.now().toString(36), name, kelas: selectedClass });
+  event.target.reset();
+  store.save();
+  render();
+}
+
+function removeButton(student) {
+  const button = el('button', { type: 'button', className: 'danger', textContent: 'Hapus' });
+  let armed = false;
+  button.onclick = () => {
+    if (!armed) { armed = true; button.textContent = 'Yakin hapus?'; return; }
+    data.students = data.students.filter((s) => s.id !== student.id);
+    delete data.scores[student.id];
+    Object.values(data.attendance).forEach((day) => delete day[student.id]);
+    store.save();
+    render();
+  };
+  return button;
+}
+
+function attendanceSelect(student) {
+  const select = el('select', { ariaLabel: `Kehadiran ${student.name}` },
+    ...['', ...ATTENDANCE].map((v) => el('option', { value: v, textContent: v || EMPTY })));
+  select.value = data.attendance[selectedDate]?.[student.id] || '';
+  select.onchange = () => {
+    (data.attendance[selectedDate] ||= {})[student.id] = select.value;
+    store.save();
+  };
+  return select;
+}
+
+function scoreInput(student, type, output) {
+  const input = el('input', {
+    type: 'number', min: SCORE_MIN, max: SCORE_MAX,
+    ariaLabel: `${type.label} ${student.name}`,
+    value: data.scores[student.id]?.[type.key] ?? '',
+  });
+  input.onchange = () => {
+    const scores = (data.scores[student.id] ||= {});
+    if (input.value === '') delete scores[type.key];
+    else {
+      scores[type.key] = Math.min(SCORE_MAX, Math.max(SCORE_MIN, Number(input.value)));
+      input.value = scores[type.key];
+    }
+    output.textContent = scoreSummary(student.id);
+    store.save();
+  };
+  return input;
+}
+
+// ===== Halaman =====
+const PAGES = {
+  siswa: {
+    title: 'Siswa',
+    tools() {
+      const input = el('input', { name: 'name', required: true, maxLength: 80 });
+      return el('form', { onsubmit: addStudent },
+        el('label', {}, 'Nama siswa ', input),
+        el('button', { type: 'submit', textContent: 'Tambah' }));
+    },
+    content: () => table(['Aksi'], (s) => [removeButton(s)]),
+  },
+  absen: {
+    title: 'Absensi',
+    tools() {
+      const input = el('input', { type: 'date', value: selectedDate });
+      input.onchange = () => { selectedDate = input.value || today(); render(); };
+      const allPresent = el('button', { type: 'button', textContent: 'Semua hadir' });
+      allPresent.onclick = () => {
+        const day = (data.attendance[selectedDate] ||= {});
+        classStudents().forEach((s) => { day[s.id] = ATTENDANCE[0]; });
+        store.save();
+        render();
+      };
+      return el('form', { onsubmit: (e) => e.preventDefault() }, el('label', {}, 'Tanggal ', input), allPresent);
+    },
+    content: () => table(['Kehadiran'], (s) => [attendanceSelect(s)]),
+  },
+  nilai: {
+    title: 'Nilai',
+    tools: () => el('p', { textContent:
+      `Bobot: ${SCORE_GROUPS.map((g) => `${g.label} ${g.weight * 100}%`).join(', ')}. KKM ${PASSING_SCORES[selectedClass]}.` }),
+    content: () => table([...SCORE_TYPES.map((t) => t.label), 'Nilai akhir'], (s) => {
+      const output = el('output', { textContent: scoreSummary(s.id) });
+      return [...SCORE_TYPES.map((t) => scoreInput(s, t, output)), output];
+    }),
+  },
+  rekap: {
+    title: 'Rekap',
+    tools: () => el('p', { textContent: 'Jumlah kehadiran dari semua tanggal dan nilai akhir.' }),
+    content: () => table([...ATTENDANCE, 'Nilai akhir'],
+      (s) => [...ATTENDANCE.map((a) => countStatus(s.id, a)), scoreSummary(s.id)]),
+  },
+};
+
+let currentPage = 'siswa';
+function render() {
+  const page = PAGES[currentPage];
+  $('menu').replaceChildren(...Object.entries(PAGES).map(([key, { title }]) => el('button', {
+    type: 'button', textContent: title, ariaCurrent: key === currentPage ? 'page' : null,
+    onclick: () => { currentPage = key; notify(''); render(); },
+  })));
+  $('heading').textContent = page.title;
+  $('tools').replaceChildren(page.tools());
+  $('content').replaceChildren(page.content());
+}
+
+$('kelas').append(...Object.entries(CLASS_LABELS).map(([value, textContent]) => el('option', { value, textContent })));
+$('kelas').onchange = (e) => { selectedClass = e.target.value; notify(''); render(); };
+if (isSeeded && canSave) store.save();
+render();
+if (!canSave) notify('Data lama gagal dibaca. Perubahan tidak akan disimpan.');
+</script>
+</body>
+</html>
